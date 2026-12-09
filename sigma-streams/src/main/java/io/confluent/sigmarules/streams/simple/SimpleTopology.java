@@ -88,7 +88,7 @@ public class SimpleTopology extends SigmaBaseTopology {
           logger.debug("check rule " + rule.getTitle());
           
           // metric for records processed
-          streamManager.setRecordsProcessed(streamManager.getRecordsProcessed() + 1);
+          streamManager.incrementRecordsProcessed();
   
           // validate the stream data against the rule
           Map<String, String> captures = new HashMap<>();
@@ -105,7 +105,7 @@ public class SimpleTopology extends SigmaBaseTopology {
             }
   
             // metric for rule matches
-            streamManager.setNumMatches(streamManager.getNumMatches() + 1);
+            streamManager.incrementNumMatches();
   
             // return on first match or add all matches found
             if (streamManager.getFirstMatch())

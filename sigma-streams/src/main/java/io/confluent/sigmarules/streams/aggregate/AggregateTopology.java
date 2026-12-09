@@ -94,7 +94,7 @@ public class AggregateTopology extends SigmaBaseTopology {
 
         KStream<String, DetectionResults> detectionStream = sigmaStream.flatMap((key, sourceData) -> {
                 // metric for records processed
-                streamManager.setRecordsProcessed(streamManager.getRecordsProcessed() + 1);
+                streamManager.incrementRecordsProcessed();
 
                 List<KeyValue<String, AggregateResults>> results = new ArrayList<>();
                 logger.debug("check rule " + rule.getTitle());
@@ -139,7 +139,7 @@ public class AggregateTopology extends SigmaBaseTopology {
             .filter((k, results) -> doStreamFiltering(results.getRule(), results))
             .map((key, value) -> {
                 // metric for rule matches
-                streamManager.setNumMatches(streamManager.getNumMatches() + 1);
+                streamManager.incrementNumMatches();
                 return new KeyValue<>("", buildResults(value.getRule(), value.getSourceData()));
             });
 

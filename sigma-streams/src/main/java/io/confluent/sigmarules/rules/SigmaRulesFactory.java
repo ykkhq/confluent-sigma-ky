@@ -29,12 +29,12 @@ import io.confluent.sigmarules.streams.StreamManager;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
@@ -43,7 +43,8 @@ import org.apache.logging.log4j.Logger;
 public class SigmaRulesFactory implements SigmaRuleObserver {
     final static Logger logger = LogManager.getLogger(SigmaRulesFactory.class.getName());
 
-    private Map<String, SigmaRule> sigmaRules = new HashMap<>();
+    // written by the rules-topic callback thread, read by stream threads
+    private final Map<String, SigmaRule> sigmaRules = new ConcurrentHashMap<>();
     private SigmaRulesStore sigmaRulesStore;
     private SigmaRuleParser rulesParser;
     private StreamManager streamManager;
