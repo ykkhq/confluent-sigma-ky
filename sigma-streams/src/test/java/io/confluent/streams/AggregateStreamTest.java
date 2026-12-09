@@ -121,6 +121,53 @@ public class AggregateStreamTest {
     }
 
     @Test
+    public void checkDistinctCountByGroup()
+        throws IOException, InvalidSigmaRuleException, SigmaRuleParserException {
+
+        // count(user) by src counts distinct users per source, not events
+        String testRule = "title: Password Spray\n"
+            + "logsource:\n"
+            + "  product: test\n"
+            + "detection:\n"
+            + "  selection:\n"
+            + "    action: 'login_failed'\n"
+            + "  timeframe: 1m\n"
+            + "  condition: selection | count(user) by src > 2";
+
+        SigmaRulesFactory srf = new SigmaRulesFactory();
+        srf.setFiltersFromProperties(getProperties());
+        srf.addRule("Password Spray", testRule);
+
+        SigmaStream stream = new SigmaStream(getProperties(), srf);
+        TopologyTestDriver td = new TopologyTestDriver(stream.createTopology(), getProperties());
+
+        TestInputTopic<String, String> inputTopic = td.createInputTopic("test-input",
+            Serdes.String().serializer(), Serdes.String().serializer());
+        TestOutputTopic<String, String> outputTopic = td.createOutputTopic("test-output",
+            Serdes.String().deserializer(), Serdes.String().deserializer());
+
+        // many failures for one user is not a spray
+        for (int i = 0; i < 5; i++) {
+            inputTopic.pipeInput("{\"action\":\"login_failed\",\"src\":\"10.0.0.1\",\"user\":\"alice\"}");
+        }
+        assertTrue(outputTopic.isEmpty());
+
+        // a third distinct user from the same source crosses the threshold
+        inputTopic.pipeInput("{\"action\":\"login_failed\",\"src\":\"10.0.0.1\",\"user\":\"bob\"}");
+        assertTrue(outputTopic.isEmpty());
+        inputTopic.pipeInput("{\"action\":\"login_failed\",\"src\":\"10.0.0.1\",\"user\":\"carol\"}");
+        DetectionResults results = objectMapper.readValue(outputTopic.readValue(), DetectionResults.class);
+        assertTrue(results.getTitle().equals("Password Spray"));
+        assertTrue(outputTopic.isEmpty());
+
+        // users from a different source are counted separately
+        inputTopic.pipeInput("{\"action\":\"login_failed\",\"src\":\"10.0.0.2\",\"user\":\"dave\"}");
+        assertTrue(outputTopic.isEmpty());
+
+        td.close();
+    }
+
+    @Test
     public void checkMultipleRules()
         throws IOException, InvalidSigmaRuleException, SigmaRuleParserException {
 
