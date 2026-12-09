@@ -17,7 +17,6 @@
  * under the License.
  *
  */
-
 package io.confluent.sigmarules.rules;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -28,112 +27,160 @@ import io.confluent.sigmarules.models.SigmaCondition;
 import io.confluent.sigmarules.models.SigmaDetection;
 import io.confluent.sigmarules.models.SigmaDetections;
 import io.confluent.sigmarules.models.SigmaRule;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+/**
+ * Evaluates a parsed Sigma rule against one record.
+ *
+ * <p>Within a selection, detections from the same map (group) must all match, and any one group
+ * matching is enough. A {@code not} applies to the whole selection.
+ */
 public class SigmaRuleCheck {
   final static Logger logger = LogManager.getLogger(SigmaRuleCheck.class);
 
   public Boolean isValid(SigmaRule rule, JsonNode data, Configuration jsonPathConf) {
+    return isValid(rule, data, jsonPathConf, null);
+  }
+
+  /**
+   * @param captures receives named groups from {@code re} matches in this record; may be null.
+   *                 Only meaningful when this returns true.
+   */
+  public boolean isValid(SigmaRule rule, JsonNode data, Configuration jsonPathConf,
+      Map<String, String> captures) {
     if (rule != null)
-      return checkConditions(rule, data, jsonPathConf);
+      return checkConditions(rule, data, jsonPathConf, captures);
 
     logger.error("Invalid Rule");
     return false;
   }
 
-  private Boolean checkConditions(SigmaRule rule, JsonNode sourceData, Configuration jsonPathConf) {
+  private boolean checkConditions(SigmaRule rule, JsonNode sourceData, Configuration jsonPathConf,
+      Map<String, String> captures) {
     for (SigmaCondition c : rule.getConditionsManager().getConditions()) {
-      if (!c.getAggregateCondition()) {
-        if (checkCondition(c, rule.getDetectionsManager(), sourceData, jsonPathConf)) {
-          logger.debug("source data: " + sourceData.toString());
-          return true;
-        }
+      if (!c.getAggregateCondition() &&
+          checkCondition(c, rule.getDetectionsManager(), sourceData, jsonPathConf, captures)) {
+        logger.debug("source data: " + sourceData.toString());
+        return true;
       }
     }
 
     return false;
   }
 
-  private Boolean checkCondition(SigmaCondition condition, DetectionsManager detections, JsonNode sourceData, Configuration jsonPathConf) {
-    if (!condition.getAggregateCondition()) {
-      Boolean pairedResult;
-      if (condition.getPairedCondition() != null) {
-        pairedResult = checkCondition(condition.getPairedCondition(), detections, sourceData, jsonPathConf);
+  private boolean checkCondition(SigmaCondition condition, DetectionsManager detections,
+      JsonNode sourceData, Configuration jsonPathConf, Map<String, String> captures) {
+    boolean myResult = checkSelection(condition, detections, sourceData, jsonPathConf, captures);
 
-        // if paired condition is true and operator is OR, no need to check
-        if (pairedResult && condition.getOperator().equals("OR")) {
-          return true;
-        } else if (condition.getOperator().equals("OR")) {
-          return checkParentConditions(condition, detections, sourceData, jsonPathConf);
-        } else { //AND case
-          Boolean myResult = checkParentConditions(condition, detections, sourceData, jsonPathConf);
-          return pairedResult && myResult;
-        }
-      } else {
-        return checkParentConditions(condition, detections, sourceData, jsonPathConf);
-      }
+    SigmaCondition paired = condition.getPairedCondition();
+    if (paired == null) {
+      return myResult;
     }
 
-    return false;
+    if ("OR".equalsIgnoreCase(condition.getOperator())) {
+      return myResult || checkCondition(paired, detections, sourceData, jsonPathConf, captures);
+    }
+    return myResult && checkCondition(paired, detections, sourceData, jsonPathConf, captures);
   }
 
-  private Boolean checkParentConditions(SigmaCondition condition, DetectionsManager detections,
-      JsonNode sourceData, Configuration jsonPathConf) {
-    // detections grouped together are combined for a status
-    Boolean validDetections = false;
+  private boolean checkSelection(SigmaCondition condition, DetectionsManager detections,
+      JsonNode sourceData, Configuration jsonPathConf, Map<String, String> captures) {
     SigmaDetections myDetections = detections.getDetectionsByName(condition.getConditionName());
-
-    if (myDetections != null) {
-      for (SigmaDetection d : myDetections.getDetections()) {
-        String name = d.getName();
-
-        if (name.charAt(0) == '$') {
-          JsonNode jsonPathSourceValues = JsonPath.using(jsonPathConf).parse(sourceData.toString()).read(name, JsonNode.class);
-          if (jsonPathSourceValues == null) break;
-          validDetections = beginDetectionProcessing(jsonPathSourceValues, d, condition);
-        } else if (sourceData.has(name)) {
-          JsonNode sourceValues = sourceData.get(name);
-          validDetections = beginDetectionProcessing(sourceValues, d, condition);
-        } else {
-          // does not contain all detection names
-          return false;
-        }
-      }
-
-      return validDetections;
-    } else {
-      logger.info("No detections for condition: " + condition.getConditionName() +
-          " source: " + sourceData.toString());
+    if (myDetections == null) {
+      logger.info("No detections for condition: " + condition.getConditionName());
+      return false;
     }
 
+    boolean negated = Boolean.TRUE.equals(condition.getNotCondition());
+    // a negated selection's captures describe what did not happen, so they are not kept
+    boolean matched = anyGroupMatches(myDetections, sourceData, jsonPathConf,
+        negated ? null : captures);
+    return negated != matched;
+  }
+
+  private boolean anyGroupMatches(SigmaDetections detections, JsonNode sourceData,
+      Configuration jsonPathConf, Map<String, String> captures) {
+    Map<Integer, List<SigmaDetection>> groups = new LinkedHashMap<>();
+    for (SigmaDetection d : detections.getDetections()) {
+      groups.computeIfAbsent(d.getGroup(), g -> new ArrayList<>()).add(d);
+    }
+
+    for (List<SigmaDetection> group : groups.values()) {
+      if (allMatch(group, sourceData, jsonPathConf, captures)) {
+        return true;
+      }
+    }
     return false;
   }
 
-  private Boolean beginDetectionProcessing(JsonNode sourceValues, SigmaDetection d, SigmaCondition condition) {
-    boolean validDetections = false;
-    if (sourceValues.isArray()) {
-      for (final JsonNode sourceValue : sourceValues) {
-        if (!checkValue(condition, d, sourceValue.asText())) {
-          return false;
-        } else {
-          validDetections = true;
-        }
-      }
-    } else {
-      // this is a string
-      String sourceValue = sourceValues.asText();
-      if (!checkValue(condition, d, sourceValue)) {
+  private boolean allMatch(List<SigmaDetection> group, JsonNode sourceData,
+      Configuration jsonPathConf, Map<String, String> captures) {
+    for (SigmaDetection d : group) {
+      if (!detectionMatches(d, sourceData, jsonPathConf, captures)) {
         return false;
-      } else {
-        validDetections = true;
       }
     }
-    return validDetections;
+    return true;
   }
 
-  private Boolean checkValue(SigmaCondition condition, SigmaDetection model, String sourceValue) {
-    return model.matches(sourceValue, condition.getNotCondition());
+  private boolean detectionMatches(SigmaDetection d, JsonNode sourceData,
+      Configuration jsonPathConf, Map<String, String> captures) {
+    if (d.isKeyword()) {
+      return anyValueMatches(sourceData, d, captures);
+    }
+
+    JsonNode value = lookup(d.getName(), sourceData, jsonPathConf);
+    if (value == null || value.isNull() || value.isMissingNode()) {
+      return d.isMatchNull();
+    }
+    if (d.isMatchNull() && value.isValueNode() && value.asText().isEmpty()) {
+      return true;
+    }
+
+    if (value.isArray()) {
+      // every element of an array field must match
+      boolean any = false;
+      for (JsonNode element : value) {
+        if (!d.matches(element.asText(), captures)) {
+          return false;
+        }
+        any = true;
+      }
+      return any;
+    }
+
+    return d.matches(value.asText(), captures);
   }
 
+  private static JsonNode lookup(String name, JsonNode sourceData, Configuration jsonPathConf) {
+    if (name == null || name.isEmpty()) {
+      return null;
+    }
+    if (name.charAt(0) == '$') {
+      return JsonPath.using(jsonPathConf).parse(sourceData.toString()).read(name, JsonNode.class);
+    }
+    return sourceData.get(name);
+  }
+
+  /** For keyword searches: does any scalar value anywhere in the record match? */
+  private static boolean anyValueMatches(JsonNode node, SigmaDetection d,
+      Map<String, String> captures) {
+    if (node == null || node.isNull()) {
+      return false;
+    }
+    if (node.isValueNode()) {
+      return d.matches(node.asText(), captures);
+    }
+    for (JsonNode child : node) {
+      if (anyValueMatches(child, d, captures)) {
+        return true;
+      }
+    }
+    return false;
+  }
 }

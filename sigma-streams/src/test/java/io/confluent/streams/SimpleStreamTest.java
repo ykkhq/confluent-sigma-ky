@@ -509,7 +509,11 @@ public class SimpleStreamTest {
 
         assertTrue(outputTopic.isEmpty());
 
+        // fields in one selection are ANDed, so a record without EventID must not match
         inputTopic.pipeInput("{\"Event\": {\"System\": {\"EventLog\" : \"Security\"}}}");
+        assertTrue(outputTopic.isEmpty());
+
+        inputTopic.pipeInput("{\"Event\": {\"System\": {\"EventLog\" : \"Security\", \"EventID\" : 517}}}");
         DetectionResults results = objectMapper.readValue(outputTopic.readValue(), DetectionResults.class);
         assertTrue(results.getTitle().equals("Simple Http"));
         assertTrue(outputTopic.isEmpty());

@@ -5,8 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.confluent.sigmarules.models.DetectionResults;
-import io.confluent.sigmarules.models.SigmaDetection;
-import io.confluent.sigmarules.models.SigmaDetections;
 import io.confluent.sigmarules.models.SigmaRule;
 
 import java.sql.Timestamp;
@@ -22,6 +20,14 @@ public class SigmaBaseTopology {
     }
 
     protected DetectionResults buildResults(SigmaRule rule, JsonNode sourceData) {
+        return buildResults(rule, sourceData, null);
+    }
+
+    /**
+     * @param regexCaptures named groups captured by `re` detections for this record; may be null
+     */
+    protected DetectionResults buildResults(SigmaRule rule, JsonNode sourceData,
+        Map<String, String> regexCaptures) {
         DetectionResults results = new DetectionResults();
 
         ObjectMapper mapper = new ObjectMapper();
@@ -41,12 +47,8 @@ public class SigmaBaseTopology {
             results.setOutputTopic(defaultOutputTopic);
 
             // if this is a regular expression, add the group fields
-            for (Map.Entry<String,SigmaDetections> detections : rule.getDetectionsManager().getAllDetections().entrySet()) {
-                for (SigmaDetection detection : detections.getValue().getDetections()) {
-                    for (Map.Entry<String,String> field : detection.getRegexMappedFields().entrySet()) {
-                        customFields.put(field.getKey(), field.getValue());
-                    }
-                }
+            if (regexCaptures != null) {
+                customFields.putAll(regexCaptures);
             }
             
             // overwrite the output topic if it is set in the rule
