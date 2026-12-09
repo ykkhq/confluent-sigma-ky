@@ -24,7 +24,9 @@ import io.confluent.kafka.serializers.KafkaJsonDeserializer;
 import io.confluent.kafka.serializers.KafkaJsonSerializer;
 import io.confluent.sigmarules.models.SigmaRule;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import org.apache.kafka.common.serialization.Deserializer;
 import org.apache.kafka.common.serialization.Serde;
 import org.apache.kafka.common.serialization.Serdes;
@@ -34,6 +36,7 @@ public class AggregateResults {
     private SigmaRule rule = new SigmaRule();
     private JsonNode sourceData;
     private Long count = 0L;
+    private Set<String> distinctValues = new HashSet<>();
 
     public SigmaRule getRule() {
         return rule;
@@ -54,6 +57,11 @@ public class AggregateResults {
     public Long getCount() { return this.count; }
 
     public void setCount(Long count) { this.count = count; }
+
+    /** Values seen for count(field); its size is the count when a field is given. */
+    public Set<String> getDistinctValues() { return this.distinctValues; }
+
+    public void setDistinctValues(Set<String> distinctValues) { this.distinctValues = distinctValues; }
 
     public static Serde<AggregateResults> getJsonSerde() {
         Map<String, Object> serdeProps = new HashMap<>();

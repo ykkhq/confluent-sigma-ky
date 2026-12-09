@@ -34,8 +34,8 @@ class SigmaDetectionTest {
     void testExactMatch() {
         SigmaDetection detection = new SigmaDetection();
         detection.addValue("foo");
-        assertTrue(detection.matches("foo", false));
-        assertFalse(detection.matches("zork", false));
+        assertTrue(detection.matches("foo", null));
+        assertFalse(detection.matches("zork", null));
     }
 
     @Test
@@ -52,9 +52,9 @@ class SigmaDetectionTest {
 
         SigmaDetections detections = sigmaRule.getDetectionsManager().getDetectionsByName("test");
         SigmaDetection detection = detections.getDetections().get(0);
-        assertTrue(detection.matches("abcXXXXX", false));
-        assertFalse(detection.matches("fooabfoo", false));
-        assertFalse(detection.matches("YYYYY", false));
+        assertTrue(detection.matches("abcXXXXX", null));
+        assertFalse(detection.matches("fooabfoo", null));
+        assertFalse(detection.matches("YYYYY", null));
     }
 
     @Test
@@ -71,10 +71,10 @@ class SigmaDetectionTest {
 
         SigmaDetections detections = sigmaRule.getDetectionsManager().getDetectionsByName("test");
         SigmaDetection detection = detections.getDetections().get(0);
-        assertTrue(detection.matches("abbb", false));
-        assertFalse(detection.matches("a", false));
-        assertTrue(detection.matches("ab", false));
-        assertTrue(detection.matches("abc", false));
+        assertTrue(detection.matches("abbb", null));
+        assertFalse(detection.matches("a", null));
+        assertTrue(detection.matches("ab", null));
+        assertTrue(detection.matches("abc", null));
 
         String testRule2 = "title: Simple Http\n"
             + "detection:\n"
@@ -86,10 +86,10 @@ class SigmaDetectionTest {
 
         SigmaDetections detections2 = sigmaRule2.getDetectionsManager().getDetectionsByName("test");
         SigmaDetection detection2 = detections2.getDetections().get(0);
-        assertFalse(detection2.matches("abbb", false));
-        assertTrue(detection2.matches("abbbc", false));
-        assertFalse(detection2.matches("ac", false));
-        assertTrue(detection2.matches("abbbcL", false));
+        assertFalse(detection2.matches("abbb", null));
+        assertTrue(detection2.matches("abbbc", null));
+        assertFalse(detection2.matches("ac", null));
+        assertTrue(detection2.matches("abbbcL", null));
     }
 
     @Test
@@ -106,9 +106,9 @@ class SigmaDetectionTest {
 
         SigmaDetections detections = sigmaRule.getDetectionsManager().getDetectionsByName("test");
         SigmaDetection detection = detections.getDetections().get(0);
-        assertTrue(detection.matches("ayc", false));
-        assertTrue(detection.matches("axc", false));
-        assertFalse(detection.matches("abc", false));
+        assertTrue(detection.matches("ayc", null));
+        assertTrue(detection.matches("axc", null));
+        assertFalse(detection.matches("abc", null));
     }
 
     @Test
@@ -126,8 +126,8 @@ class SigmaDetectionTest {
 
         SigmaDetections detections = sigmaRule.getDetectionsManager().getDetectionsByName("test");
         SigmaDetection detection = detections.getDetections().get(0);
-        assertTrue(detection.matches("aab", false));
-        assertFalse(detection.matches("ab", false));
+        assertTrue(detection.matches("aab", null));
+        assertFalse(detection.matches("ab", null));
     }
 
     @Test
@@ -143,8 +143,8 @@ class SigmaDetectionTest {
         SigmaRule sigmaRule = ruleParser.parseRule(testRule);
         SigmaDetections detections = sigmaRule.getDetectionsManager().getDetectionsByName("test");
         SigmaDetection detection = detections.getDetections().get(0);
-        assertTrue(detection.matches("aXb", false));
-        assertFalse(detection.matches("ab", false));
+        assertTrue(detection.matches("aXb", null));
+        assertFalse(detection.matches("ab", null));
 
         String testRule2 = "title: Simple Http\n"
             + "detection:\n"
@@ -155,8 +155,8 @@ class SigmaDetectionTest {
         SigmaRule sigmaRule2 = ruleParser.parseRule(testRule2);
         SigmaDetections detections2 = sigmaRule2.getDetectionsManager().getDetectionsByName("test");
         SigmaDetection detection2 = detections2.getDetections().get(0);
-        assertTrue(detection2.matches("aXb", false));
-        assertFalse(detection2.matches("ab", false));
+        assertTrue(detection2.matches("aXb", null));
+        assertFalse(detection2.matches("ab", null));
     }
 
     @Test
@@ -172,9 +172,9 @@ class SigmaDetectionTest {
         SigmaRule sigmaRule = ruleParser.parseRule(testRule);
         SigmaDetections detections = sigmaRule.getDetectionsManager().getDetectionsByName("test");
         SigmaDetection detection = detections.getDetections().get(0);
-        assertTrue(detection.matches("aXb", false));
-        assertTrue(detection.matches("a", false));
-        assertFalse(detection.matches("bx", false));
+        assertTrue(detection.matches("aXb", null));
+        assertTrue(detection.matches("a", null));
+        assertFalse(detection.matches("bx", null));
     }
 
     @Test
@@ -190,9 +190,9 @@ class SigmaDetectionTest {
         SigmaRule sigmaRule = ruleParser.parseRule(testRule);
         SigmaDetections detections = sigmaRule.getDetectionsManager().getDetectionsByName("test");
         SigmaDetection detection = detections.getDetections().get(0);
-        assertTrue(detection.matches("ab", false));
-        assertTrue(detection.matches("b", false));
-        assertFalse(detection.matches("aa", false));
+        assertTrue(detection.matches("ab", null));
+        assertTrue(detection.matches("b", null));
+        assertFalse(detection.matches("aa", null));
     }
 
  }

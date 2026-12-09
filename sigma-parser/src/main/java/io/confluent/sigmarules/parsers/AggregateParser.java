@@ -19,8 +19,10 @@
 
 package io.confluent.sigmarules.parsers;
 
+import io.confluent.sigmarules.exceptions.InvalidSigmaRuleException;
 import io.confluent.sigmarules.models.AggregateValues;
-import org.apache.commons.lang3.StringUtils;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class AggregateParser {
     static final public String COUNT = "count";
@@ -35,49 +37,26 @@ public class AggregateParser {
     static final public String GREATER_THAN_EQUAL = ">=";
     static final public String GROUPBY_SEP = "by ";
 
-    //count(distinctValue) by groupBy > 4  distinct value can be null,
-    //                                     both can be field name or detection name
-    //min
-    //max
-    //avg
-    //sum
+    // count(distinctValue) by groupBy > 4
+    // distinctValue may be empty and "by groupBy" is optional.
+    // Two-character operators are listed first so ">=" is not read as ">".
+    private static final Pattern AGGREGATE = Pattern.compile(
+        "^(count|min|max|avg|sum)\\s*\\(\\s*([^)]*?)\\s*\\)\\s*"
+            + "(?:by\\s+(\\S+?)\\s*)?"
+            + "(==|<=|>=|=|<|>)\\s*(\\d+)\\s*$",
+        Pattern.CASE_INSENSITIVE);
 
-    //timeframes
-    //    15s  (15 seconds)
-    //    30m  (30 minutes)
-    //    12h  (12 hours)
-    //    7d   (7 days)
-    //    3M   (3 months)
-
-    public AggregateValues parseCondition(String condition) {
-        String[] countCondition = StringUtils.split(condition);
-        //count(distinctValue) [0]
-        //by [1]
-        //groupBy [2]
-        //operation [3]
-        //value [4]
+    public AggregateValues parseCondition(String condition) throws InvalidSigmaRuleException {
+        Matcher m = AGGREGATE.matcher(condition.trim());
+        if (!m.matches()) {
+            throw new InvalidSigmaRuleException("Unsupported aggregate condition: " + condition);
+        }
 
         AggregateValues values = new AggregateValues();
-        values.setDistinctValue(StringUtils.substringBetween(countCondition[0], "(", ")"));
-
-        if (condition.contains(GROUPBY_SEP)) {
-            values.setGroupBy(countCondition[2]);
-        }
-
-        if (condition.contains(EQUALS)) {
-            values.setOperation(EQUALS);
-        } else if (condition.contains(LESS_THAN)) {
-            values.setOperation(LESS_THAN);
-        } else if (condition.contains(LESS_THAN_EQUAL)) {
-            values.setOperation(LESS_THAN_EQUAL);
-        } else if (condition.contains(GREATER_THAN)) {
-            values.setOperation(GREATER_THAN);
-        } else if (condition.contains(GREATER_THAN_EQUAL)) {
-            values.setOperation(GREATER_THAN_EQUAL);
-        }
-
-        values.setOperationValue(StringUtils.deleteWhitespace(StringUtils.substringAfter(condition,
-                values.getOperation())));
+        values.setDistinctValue(m.group(2));
+        values.setGroupBy(m.group(3));
+        values.setOperation("=".equals(m.group(4)) ? EQUALS : m.group(4));
+        values.setOperationValue(m.group(5));
 
         return values;
     }

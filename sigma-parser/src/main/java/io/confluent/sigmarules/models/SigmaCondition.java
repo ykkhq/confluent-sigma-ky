@@ -19,9 +19,11 @@
 
 package io.confluent.sigmarules.models;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class SigmaCondition {
     final static Logger logger = LogManager.getLogger(SigmaCondition.class);
 

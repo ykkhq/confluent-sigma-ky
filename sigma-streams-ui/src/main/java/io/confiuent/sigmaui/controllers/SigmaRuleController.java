@@ -32,7 +32,10 @@ import java.util.Set;
 
 import javax.annotation.PostConstruct;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,6 +44,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 public class SigmaRuleController {
+    private static final Logger logger = LogManager.getLogger(SigmaRuleController.class);
+
     @Autowired
     SigmaUIProperties properties;
 
@@ -69,15 +74,15 @@ public class SigmaRuleController {
     }
 
     @PostMapping({"addSigmaRule"})
-    public void addSigmaRule(@RequestBody String rule) {
-        System.out.println("addSigmaRule: " + rule);
+    public ResponseEntity<String> addSigmaRule(@RequestBody String rule) {
         try {
             SigmaRule sigmaRule = parser.parseRule(rule);
-            String key = sigmaRule.getTitle();
-            System.out.println("Adding sigma rule: " + key);
+            logger.info("Adding sigma rule: " + sigmaRule.getTitle());
             rulesStore.addRule(rule);
+            return ResponseEntity.ok().build();
         } catch (IOException | InvalidSigmaRuleException | SigmaRuleParserException e) {
-            e.printStackTrace();
+            logger.warn("Rejected sigma rule: " + e.getMessage());
+            return ResponseEntity.badRequest().body("Invalid Sigma rule: " + e.getMessage());
         }
     }
 }

@@ -87,10 +87,14 @@ public class AggregateTopology extends SigmaBaseTopology {
 
     public KStream<String, DetectionResults> processSourceData(KStream<String, JsonNode> sigmaStream, SigmaRule rule) {
         Long windowTimeMS = rule.getDetectionsManager().getWindowTimeMS();
+        // count(field) counts distinct values of field; count() counts events
+        String distinctField = rule.getConditionsManager().getAggregateCondition()
+            .getAggregateValues().getDistinctValue();
+        boolean countDistinct = distinctField != null && !distinctField.isEmpty();
 
         KStream<String, DetectionResults> detectionStream = sigmaStream.flatMap((key, sourceData) -> {
                 // metric for records processed
-                streamManager.setRecordsProcessed(streamManager.getRecordsProcessed() + 1);
+                streamManager.incrementRecordsProcessed();
 
                 List<KeyValue<String, AggregateResults>> results = new ArrayList<>();
                 logger.debug("check rule " + rule.getTitle());
@@ -118,7 +122,15 @@ public class AggregateTopology extends SigmaBaseTopology {
                 (key, source, aggregate) -> {
                     aggregate.setRule(source.getRule());
                     aggregate.setSourceData(source.getSourceData());
-                    aggregate.setCount(aggregate.getCount() + 1);
+                    if (countDistinct) {
+                        JsonNode value = source.getSourceData().get(distinctField);
+                        if (value != null && !value.isNull()) {
+                            aggregate.getDistinctValues().add(value.asText());
+                        }
+                        aggregate.setCount((long) aggregate.getDistinctValues().size());
+                    } else {
+                        aggregate.setCount(aggregate.getCount() + 1);
+                    }
                     return aggregate;
                 },
                 Materialized.with(Serdes.String(), aggregateSerde)
@@ -127,7 +139,7 @@ public class AggregateTopology extends SigmaBaseTopology {
             .filter((k, results) -> doStreamFiltering(results.getRule(), results))
             .map((key, value) -> {
                 // metric for rule matches
-                streamManager.setNumMatches(streamManager.getNumMatches() + 1);
+                streamManager.incrementNumMatches();
                 return new KeyValue<>("", buildResults(value.getRule(), value.getSourceData()));
             });
 
@@ -140,7 +152,7 @@ public class AggregateTopology extends SigmaBaseTopology {
     }
 
     private String updateKey(SigmaRule rule, JsonNode source) {
-        // make the key the title + groupBy + distinctValue, so we have 1 unique stream
+        // one stream per rule and groupBy value; distinct values are counted inside the aggregate
         AggregateValues aggregateValues = rule.getConditionsManager().getAggregateCondition()
             .getAggregateValues();
 
@@ -148,12 +160,6 @@ public class AggregateTopology extends SigmaBaseTopology {
         String groupBy = aggregateValues.getGroupBy();
         if (groupBy != null && groupBy.isEmpty() == false && source.get(groupBy) != null) {
             newKey = newKey + "-" + source.get(aggregateValues.getGroupBy()).asText();
-        }
-
-        String distinctValue = aggregateValues.getDistinctValue();
-        if (distinctValue != null && distinctValue.isEmpty() == false &&
-            source.get(distinctValue) != null) {
-            newKey = newKey + "-" +  source.get(distinctValue).asText();
         }
 
         return newKey;

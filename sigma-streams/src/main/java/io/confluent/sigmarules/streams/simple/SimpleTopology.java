@@ -33,6 +33,7 @@ import io.confluent.sigmarules.streams.SigmaBaseTopology;
 import io.confluent.sigmarules.streams.StreamManager;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.kafka.streams.StreamsBuilder;
@@ -87,11 +88,12 @@ public class SimpleTopology extends SigmaBaseTopology {
           logger.debug("check rule " + rule.getTitle());
           
           // metric for records processed
-          streamManager.setRecordsProcessed(streamManager.getRecordsProcessed() + 1);
+          streamManager.incrementRecordsProcessed();
   
           // validate the stream data against the rule
-          if (ruleCheck.isValid(rule, sourceData, jsonPathConf)) {
-            results.add(buildResults(rule, sourceData));
+          Map<String, String> captures = new HashMap<>();
+          if (ruleCheck.isValid(rule, sourceData, jsonPathConf, captures)) {
+            results.add(buildResults(rule, sourceData, captures));
   
             if (logger.getLevel().isLessSpecificThan(Level.WARN)) {
                 matches++;
@@ -103,7 +105,7 @@ public class SimpleTopology extends SigmaBaseTopology {
             }
   
             // metric for rule matches
-            streamManager.setNumMatches(streamManager.getNumMatches() + 1);
+            streamManager.incrementNumMatches();
   
             // return on first match or add all matches found
             if (streamManager.getFirstMatch())

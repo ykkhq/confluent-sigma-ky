@@ -26,10 +26,6 @@ import io.confluent.sigmarules.models.DetectionsManager;
 import io.confluent.sigmarules.models.ModifierType;
 import io.confluent.sigmarules.models.SigmaDetection;
 import io.confluent.sigmarules.models.SigmaDetections;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -41,13 +37,7 @@ import org.apache.logging.log4j.Logger;
 public class DetectionParser {
     final static Logger logger = LogManager.getLogger(DetectionParser.class);
 
-    static final String OPEN_BRACKET = "{";
-    static final String CLOSE_BRACKET = "}";
-    static final String OPEN_ARRAY = "[";
-    static final String CLOSE_ARRAY = "]";
-    static final String EQUALS = "=";
     static final String SEPERATOR = "|";
-    static final String COMMA_SEP = ",";
 
     private FieldMapper fieldMapper = null;
 
@@ -83,70 +73,95 @@ public class DetectionParser {
         return detectionsManager;
     }
 
-    private void parseMap(SigmaDetections parsedDetections, LinkedHashMap<String, Object> searchIdMap)
+    private SigmaDetections parseDetection(Object searchIdentifiers)
+        throws InvalidSigmaRuleException, SigmaRuleParserException {
+        SigmaDetections parsedDetections = new SigmaDetections();
+
+        if (searchIdentifiers instanceof Map) {
+            // a map: every field must match
+            parseMap(parsedDetections, (Map<String, Object>) searchIdentifiers, 0);
+        } else if (searchIdentifiers instanceof List) {
+            // a list of maps (any map may match) or a list of keywords
+            parseSearchList(parsedDetections, (List<Object>) searchIdentifiers);
+        } else {
+            String type = searchIdentifiers == null ? "null" : searchIdentifiers.getClass().toString();
+            logger.error("unknown type: " + type + " value: " + searchIdentifiers);
+            throw new SigmaRuleParserException("Unknown type: " + type +
+                " value: " + searchIdentifiers);
+        }
+        return parsedDetections;
+    }
+
+    /**
+     * Parses a search identifier whose value is a list. Each map in the list becomes its own group,
+     * and groups are ORed. Plain values are keywords, matched against the whole record.
+     */
+    private void parseSearchList(SigmaDetections parsedDetections, List<Object> items)
+        throws InvalidSigmaRuleException {
+        SigmaDetection keywords = null;
+
+        for (int i = 0; i < items.size(); i++) {
+            Object item = items.get(i);
+            if (item instanceof Map) {
+                parseMap(parsedDetections, (Map<String, Object>) item, i);
+            } else if (item != null) {
+                if (keywords == null) {
+                    keywords = new SigmaDetection();
+                    keywords.setKeyword(true);
+                    // its own group, so it is ORed with any maps in the same list
+                    keywords.setGroup(items.size());
+                }
+                keywords.addValue(".*" + sigmaWildcardToRegex(item.toString()) + ".*");
+            }
+        }
+
+        if (keywords != null) {
+            parsedDetections.addDetection(keywords);
+        }
+    }
+
+    private void parseMap(SigmaDetections parsedDetections, Map<String, Object> searchIdMap, int group)
         throws InvalidSigmaRuleException {
 
         for (Map.Entry<String, Object> searchId : searchIdMap.entrySet()) {
-            if (searchId.getValue() instanceof ArrayList) {
-                List<Object> searchArray = (ArrayList<Object>)searchId.getValue();
-                parseList(parsedDetections, searchId.getKey(), searchArray);
-            } else if (searchId.getValue() instanceof LinkedHashMap) {
-                LinkedHashMap<String, Object> searchIdInnerMap = (LinkedHashMap<String, Object>) searchId.getValue();
-                parseMap(parsedDetections, searchIdInnerMap);
+            Object value = searchId.getValue();
+            if (value instanceof List) {
+                parseFieldList(parsedDetections, searchId.getKey(), (List<Object>) value, group);
+            } else if (value instanceof Map) {
+                parseMap(parsedDetections, (Map<String, Object>) value, group);
             } else { // key is the detection name
                 SigmaDetection detectionModel = new SigmaDetection();
+                detectionModel.setGroup(group);
                 parseName(detectionModel, searchId.getKey());
-                parseValue(detectionModel, searchId.getValue().toString());
+                parseValue(detectionModel, value);
 
                 parsedDetections.addDetection(detectionModel);
             }
         }
     }
 
-    private void parseList(SigmaDetections parsedDetections, String name, List<Object> searchIdValues)
-        throws InvalidSigmaRuleException {
+    /** Parses a field with a list of values, for example {@code Image|endswith: [a, b]}. */
+    private void parseFieldList(SigmaDetections parsedDetections, String name, List<Object> values,
+        int group) throws InvalidSigmaRuleException {
 
-        SigmaDetection detectionModel = null;
-        if (name != null) {
-            detectionModel = new SigmaDetection();
-            parseName(detectionModel, name);
-        }
+        SigmaDetection detectionModel = new SigmaDetection();
+        detectionModel.setGroup(group);
+        parseName(detectionModel, name);
 
-        for (Object v : searchIdValues) {
-            if ((v instanceof LinkedHashMap) || (name == null)) {
-                LinkedHashMap<String, Object> searchIdMap = (LinkedHashMap<String, Object>)v;
-                parseMap(parsedDetections, searchIdMap);
+        for (Object v : values) {
+            if (v instanceof Map) {
+                parseMap(parsedDetections, (Map<String, Object>) v, group);
             } else {
-                parseValue(detectionModel, v.toString());
+                parseValue(detectionModel, v);
             }
         }
 
-        if ((detectionModel != null) && (detectionModel.getValues().size() > 0)) {
+        if (!detectionModel.getValues().isEmpty() || detectionModel.isMatchNull()) {
             parsedDetections.addDetection(detectionModel);
         }
     }
 
-    private SigmaDetections parseDetection(Object searchIdentifiers)
-        throws InvalidSigmaRuleException, SigmaRuleParserException {
-        SigmaDetections parsedDetections = new SigmaDetections();
-
-        // check if the search identifier is a list or a map
-        if (searchIdentifiers instanceof LinkedHashMap) {
-            LinkedHashMap<String, Object> searchIdMap = (LinkedHashMap<String, Object>) searchIdentifiers;
-            parseMap(parsedDetections, searchIdMap);
-        } else if (searchIdentifiers instanceof ArrayList) {
-            // Array list contains a map of key/values and parsed by the parseMap function eventually
-            List<Object> searchArray = (ArrayList<Object>)searchIdentifiers;
-            parseList(parsedDetections, null, searchArray);
-        } else {
-            logger.error("unknown type: " + searchIdentifiers.getClass() + " value: " + searchIdentifiers);
-            throw new SigmaRuleParserException("Unknown type: " + searchIdentifiers.getClass() +
-                " value: " + searchIdentifiers);
-        }
-        return parsedDetections;
-    }
-
-    private void parseName(SigmaDetection detectionModel, String name) {
+    private void parseName(SigmaDetection detectionModel, String name) throws InvalidSigmaRuleException {
         String parsedName = StringUtils.substringBefore(name, SEPERATOR);
 
         detectionModel.setSigmaName(parsedName);
@@ -156,46 +171,46 @@ public class DetectionParser {
         if (fieldMapper != null) {
             // TODO: mapped fields can be an array - only taking first value for now
             List<String> mappedField = fieldMapper.getSigmaFields().getSigmaField(parsedName);
-            if (mappedField.isEmpty() == false) {
-                System.out.println("mappedField: " + mappedField.get(0));
+            if (mappedField != null && !mappedField.isEmpty()) {
+                logger.debug("mappedField: " + mappedField.get(0));
                 detectionModel.setName(mappedField.get(0));
             }
         }
 
         // handles the case where the modifier is piped with the name (ex. field|endswith)
-        // modifiers can be chained together
-        if (StringUtils.contains(name, SEPERATOR)) {
-            String[] modifiers = StringUtils.split(name, SEPERATOR);
+        // modifiers can be chained together; the first element is the field name itself
+        String[] parts = StringUtils.splitPreserveAllTokens(name, SEPERATOR);
+        for (int i = 1; i < parts.length; i++) {
+            ModifierType modifier = ModifierType.getEnum(parts[i]);
+            if (modifier == null) {
+                throw new InvalidSigmaRuleException("Unsupported modifier '" + parts[i] +
+                    "' in '" + name + "'");
+            }
 
-            Iterator<String> iterator = Arrays.stream(modifiers).iterator();
-            while(iterator.hasNext()) {
-                ModifierType modifier = ModifierType.getEnum(iterator.next());
-                if (modifier == ModifierType.ALL) {
-                    detectionModel.setMatchAll(true);
-                } else {
-                    detectionModel.addModifier(modifier);
-                }
+            if (modifier == ModifierType.ALL) {
+                detectionModel.setMatchAll(true);
+            } else if (!detectionModel.getModifiers().isEmpty()) {
+                throw new InvalidSigmaRuleException("Only one of contains, startswith, endswith, " +
+                    "re, greater_than or less_than can be used in '" + name + "'");
+            } else {
+                detectionModel.addModifier(modifier);
             }
         }
     }
 
+    private void parseValue(SigmaDetection detectionModel, Object value) throws InvalidSigmaRuleException {
+        if (value == null) {
+            // Sigma uses null for "the field is missing or empty"
+            detectionModel.setMatchNull(true);
+            return;
+        }
 
-    private void parseValue(SigmaDetection detectionModel, String value) throws InvalidSigmaRuleException {
-        if (detectionModel.getModifiers().size() > 0) {
-            for (ModifierType modifier : detectionModel.getModifiers()) {
-                detectionModel.addValue(buildStringWithModifier(value, modifier));
-            }
-        }
-        else {
-            detectionModel.addValue(sigmaWildcardToRegex(value));
-        }
+        ModifierType modifier = detectionModel.getModifiers().isEmpty() ? null :
+            detectionModel.getModifiers().get(0);
+        detectionModel.addValue(buildStringWithModifier(value.toString(), modifier));
     }
 
-    // TODO We need to handle escaping in sigma
     private String buildStringWithModifier(String value, ModifierType modifier) throws InvalidSigmaRuleException {
-
-        // Sigma spec isn't clear on what to do with wildcard characters when they are in values with a "transformation"
-        // which we are calling operator
         if (modifier != null) {
             switch (modifier) {
                 case STARTS_WITH:
@@ -210,6 +225,17 @@ public class DetectionParser {
                         throw new InvalidSigmaRuleException("Regular expression operator specified " +
                                 "but pattern did not compile for value = " + value);
                     return value;
+                case GREATER_THAN:
+                case LESS_THAN:
+                    try {
+                        Long.parseLong(value.trim());
+                    } catch (NumberFormatException e) {
+                        throw new InvalidSigmaRuleException("Numeric modifier needs a whole number, " +
+                            "got: " + value);
+                    }
+                    return value.trim();
+                default:
+                    break;
             }
         }
 
@@ -218,32 +244,42 @@ public class DetectionParser {
 
     private boolean validRegex(String regex) {
         try {
-            // check if pattern is already a regex and do nothing
             Pattern.compile(regex);
             return true;
-          } catch (PatternSyntaxException e) {
-           return false;
-          }
+        } catch (PatternSyntaxException e) {
+            return false;
+        }
     }
 
     /**
-     * This function takes a sigma expression which allows the typical search wildcards and converts it into a java regex
-     * pattern.  If there are no sigma wildcards then nothing will change
+     * Converts a Sigma value into a Java regex. {@code *} and {@code ?} are wildcards, and
+     * {@code \*}, {@code \?} and {@code \\} stand for the literal characters. Every other
+     * character, including a single backslash, is literal.
      * @param value sigma pattern value
      * @return java regex pattern
      */
-    private String sigmaWildcardToRegex(String value) {
+    static String sigmaWildcardToRegex(String value) {
         StringBuilder out = new StringBuilder();
-        for(int i = 0; i < value.length(); ++i) {
+        StringBuilder literal = new StringBuilder();
+        for (int i = 0; i < value.length(); ++i) {
             final char c = value.charAt(i);
-            switch(c) {
-                case '*': out.append(".*"); break;
-                case '?': out.append('.'); break;
-                case '.': out.append("\\."); break;
-                case '\\': out.append("\\\\"); break;
-                default: out.append(c);
+            if (c == '\\' && i + 1 < value.length() && "*?\\".indexOf(value.charAt(i + 1)) >= 0) {
+                literal.append(value.charAt(++i));
+            } else if (c == '*' || c == '?') {
+                appendLiteral(out, literal);
+                out.append(c == '*' ? ".*" : ".");
+            } else {
+                literal.append(c);
             }
         }
+        appendLiteral(out, literal);
         return out.toString();
+    }
+
+    private static void appendLiteral(StringBuilder out, StringBuilder literal) {
+        if (literal.length() > 0) {
+            out.append(Pattern.quote(literal.toString()));
+            literal.setLength(0);
+        }
     }
 }

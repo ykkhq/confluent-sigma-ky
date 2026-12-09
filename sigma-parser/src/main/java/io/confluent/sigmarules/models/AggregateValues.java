@@ -19,6 +19,8 @@
 
 package io.confluent.sigmarules.models;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class AggregateValues {
     private String groupBy;
     private String distinctValue;

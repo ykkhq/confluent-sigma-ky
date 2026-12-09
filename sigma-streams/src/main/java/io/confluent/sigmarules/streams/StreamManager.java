@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ExecutionException;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.CreateTopicsResult;
@@ -47,8 +48,8 @@ public class StreamManager {
 
     protected Properties properties = new Properties();
     private AdminClient client = null;
-    private Integer recordsProcessed = 0;
-    private Integer numMatches = 0;
+    private final AtomicInteger recordsProcessed = new AtomicInteger();
+    private final AtomicInteger numMatches = new AtomicInteger();
     protected String inputTopic;
     protected String outputTopic;
     protected TopicFormatEnum inputFormat = TopicFormatEnum.JSON;
@@ -162,18 +163,26 @@ public class StreamManager {
     }
 
     public Integer getRecordsProcessed() {
-        return recordsProcessed;
+        return recordsProcessed.get();
     }
 
     public void setRecordsProcessed(Integer recordsProcessed) {
-        this.recordsProcessed = recordsProcessed;
+        this.recordsProcessed.set(recordsProcessed);
+    }
+
+    public void incrementRecordsProcessed() {
+        recordsProcessed.incrementAndGet();
+    }
+
+    public void incrementNumMatches() {
+        numMatches.incrementAndGet();
     }
 
     public Integer getNumMatches() {
-        return numMatches;
+        return numMatches.get();
     }
 
     public void setNumMatches(Integer numMatches) {
-        this.numMatches = numMatches;
+        this.numMatches.set(numMatches);
     }
 }

@@ -19,26 +19,49 @@
 
 package io.confluent.sigmarules.models;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
-import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+/**
+ * One field test inside a Sigma selection, for example {@code Image|endswith: '\cmd.exe'}.
+ *
+ * <p>The parser stores each value as a Java regex (Sigma wildcards already converted), except for
+ * the numeric modifiers, which keep the plain number. Matching is case-insensitive unless the
+ * {@code re} modifier is used, as the Sigma specification requires.
+ *
+ * <p>A detection is shared by every stream thread, so it keeps no per-record state. Named regex
+ * groups are written to the {@code captures} map the caller passes in.
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class SigmaDetection {
     final static Logger logger = LogManager.getLogger(SigmaDetection.class);
+
+    // finds "(?<name>" but not the lookbehinds "(?<=" and "(?<!"
+    private static final Pattern NAMED_GROUP = Pattern.compile("\\(\\?<([a-zA-Z][a-zA-Z0-9]*)>");
+    private static final int WILDCARD_FLAGS =
+        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.DOTALL;
 
     private String name = ""; // TODO: This could be a list in the mapped file
     private String sigmaName = "";
     private List<ModifierType> modifiers = new ArrayList<>(); //contains, beginswith, endswith
     private List<String> detectionValues = new ArrayList<>();
-    private Map<String, String> regexMappedFields = new HashMap<>(); //groups from regex or other fields
     private Boolean matchAll = false;
+    // Detections with the same group come from the same map and are ANDed. Different groups come
+    // from different maps in a list and are ORed.
+    private int group = 0;
+    // A fieldless keyword search, matched against every value in the record.
+    private boolean keyword = false;
+    // The rule gave null as a value: a missing, null or empty field matches.
+    private boolean matchNull = false;
+
+    // compiled from detectionValues on first use; not serialized
+    private transient volatile List<Pattern> patterns;
 
     public String getName() {
         return name;
@@ -54,111 +77,100 @@ public class SigmaDetection {
 
     public void addValue(String value) {
         this.detectionValues.add(value);
+        this.patterns = null;
     }
 
-    public Map<String, String> getRegexMappedFields() {
-        return regexMappedFields;
-    }
     /**
-     * For the given recordValue see if this detection matches.
-     * @param recordValue the record value to check against the detection patterns
-     * @param notCondition Is this match part of a not condition against the sigma detection patterns?
-     * @return whether there is a match.
+     * Checks one record value against this detection's values.
+     * @param recordValue the value from the record
+     * @param captures receives named groups from a {@code re} match; may be null
+     * @return true if any value matches, or every value when the {@code all} modifier is set
      */
-    public boolean matches(String recordValue, Boolean notCondition) {
-        if (!notCondition) {
-            return matchDetectionPattern(recordValue);
-        } else {
-            // this is a not condition, need to verify all values do not match
-            if (matchDetectionPattern(recordValue)) return false;
+    public boolean matches(String recordValue, Map<String, String> captures) {
+        if (recordValue == null || detectionValues.isEmpty()) {
+            return false;
         }
-        return false;
-    }
 
-    /**
-     * For the given pattern see if this record value matches.  A given detection can have multiple patterns so this is
-     * called for each pattern in the detection
-     * @param recordValue the record value to check against the detection patterns
-     * @return whether there is a match.
-     */
-    private boolean matchDetectionPattern(String recordValue) {
-        // if all is set, then all values must match otherwise,
-        // if any value in the array is true, return and break out of the loop
+        List<Pattern> compiled = patterns();
         int matchCount = 0;
-        for (String detectionValue : detectionValues) {
+        for (int i = 0; i < detectionValues.size(); i++) {
             if (logger.isDebugEnabled())
                 logger.debug("checking record value: " + recordValue + " against detectionValue: "
-                    + detectionValue);
+                    + detectionValues.get(i));
 
-            if (modifiers.size() > 0) {
-                for (ModifierType modifier : modifiers) {
-                    switch (modifier) {
-                        case GREATER_THAN:
-                            if (Long.parseLong(recordValue) > Long.parseLong(detectionValue))
-                                matchCount++;
-                            break;
-                        case LESS_THAN:
-                            if (Long.parseLong(recordValue) < Long.parseLong(detectionValue))
-                                matchCount++;
-                            break;
-                        case REGEX:
-                            if (checkRegexPattern(recordValue, detectionValue))
-                                matchCount++;
-                            break;
-                        //All these types have been converted into a regular expression by the parser.
-                        case CONTAINS:
-                        case BEGINS_WITH:
-                        case STARTS_WITH:
-                        case ENDS_WITH:
-                            if (recordValue.matches(detectionValue))
-                                matchCount++;
-                            break;
-                        case ALL:
-                            break;
-                        default:
-                            // We should never get to a situation where there is an supported operator here since we should
-                            // throw an exception during the creation of sigmaDetection  If we get here this a problem and
-                            // we need to fail fast
-                            throw new UnsupportedOperationException();
-                    }
-                    // TODO If there isn't a reason to treat the sigma detection pattern (or value or whatever we
-                    // want to call it) as a regex should we use matches?
-                }
-            } else if (recordValue.matches(detectionValue)) {
-                matchCount++;
-            }
-
-            // if the modifier is set to ALL, then the matchCount must match the number of
-            // detection values. otherwise, any match will return true
-            if (matchAll) {
-                if (matchCount == detectionValues.size()) {
+            if (matchValue(recordValue, detectionValues.get(i), compiled.get(i), captures)) {
+                if (!matchAll) {
                     return true;
                 }
-            } else if (matchCount > 0) {
-                return true;
+                matchCount++;
             }
         }
-        return false;
+
+        return matchAll && matchCount == detectionValues.size();
     }
 
-    private Boolean checkRegexPattern(String recordValue, String detectionValue) {
-        String[] names = StringUtils.substringsBetween(detectionValue, "<", ">");
-        Pattern p = Pattern.compile(detectionValue);
-        Matcher m = p.matcher(recordValue);
-
-        if (m.find()) {
-            // ...then you can use group() methods.
-            if ((names != null) && (m.groupCount() > 0)) {
-                for (int i = 0; i < names.length; i++) {
-                    System.out.println(names[i] + ": " + m.group(names[i]));
-                    regexMappedFields.put(names[i], m.group(names[i]));
-                }
+    private boolean matchValue(String recordValue, String detectionValue, Pattern pattern,
+        Map<String, String> captures) {
+        ModifierType type = getMatchModifier();
+        if (type == ModifierType.GREATER_THAN || type == ModifierType.LESS_THAN) {
+            try {
+                long record = Long.parseLong(recordValue.trim());
+                long expected = Long.parseLong(detectionValue);
+                return type == ModifierType.GREATER_THAN ? record > expected : record < expected;
+            } catch (NumberFormatException e) {
+                // a non-numeric record value cannot satisfy a numeric comparison
+                return false;
             }
+        }
 
+        Matcher m = pattern.matcher(recordValue);
+        if (type == ModifierType.REGEX) {
+            if (!m.find()) {
+                return false;
+            }
+            addCaptures(detectionValue, m, captures);
             return true;
         }
 
-        return false;
+        return m.matches();
+    }
+
+    private static void addCaptures(String regex, Matcher m, Map<String, String> captures) {
+        if (captures == null) {
+            return;
+        }
+        Matcher names = NAMED_GROUP.matcher(regex);
+        while (names.find()) {
+            String groupName = names.group(1);
+            String value = m.group(groupName);
+            if (value != null) {
+                captures.put(groupName, value);
+            }
+        }
+    }
+
+    private List<Pattern> patterns() {
+        List<Pattern> compiled = patterns;
+        if (compiled == null || compiled.size() != detectionValues.size()) {
+            ModifierType type = getMatchModifier();
+            compiled = new ArrayList<>(detectionValues.size());
+            for (String value : detectionValues) {
+                if (type == ModifierType.GREATER_THAN || type == ModifierType.LESS_THAN) {
+                    compiled.add(null);
+                } else if (type == ModifierType.REGEX) {
+                    compiled.add(Pattern.compile(value));
+                } else {
+                    compiled.add(Pattern.compile(value, WILDCARD_FLAGS));
+                }
+            }
+            patterns = compiled;
+        }
+        return compiled;
+    }
+
+    /** The modifier that decides how values match, or null for a plain (wildcard) match. */
+    private ModifierType getMatchModifier() {
+        return modifiers.isEmpty() ? null : modifiers.get(0);
     }
 
     @Override
@@ -171,8 +183,14 @@ public class SigmaDetection {
     }
 
     public void addModifier (ModifierType modifier) {
-        if (modifier != null)
+        if (modifier != null) {
             this.modifiers.add(modifier);
+            this.patterns = null;
+        }
+    }
+
+    public String getSigmaName() {
+        return sigmaName;
     }
 
     public void setSigmaName(String sigmaNameArg) {
@@ -187,4 +205,27 @@ public class SigmaDetection {
         this.matchAll = matchAll;
     }
 
+    public int getGroup() {
+        return group;
+    }
+
+    public void setGroup(int group) {
+        this.group = group;
+    }
+
+    public boolean isKeyword() {
+        return keyword;
+    }
+
+    public void setKeyword(boolean keyword) {
+        this.keyword = keyword;
+    }
+
+    public boolean isMatchNull() {
+        return matchNull;
+    }
+
+    public void setMatchNull(boolean matchNull) {
+        this.matchNull = matchNull;
+    }
 }
