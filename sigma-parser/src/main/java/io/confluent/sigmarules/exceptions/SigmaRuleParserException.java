@@ -19,7 +19,7 @@
 
 package io.confluent.sigmarules.exceptions;
 
-public class SigmaRuleParserException extends Throwable {
+public class SigmaRuleParserException extends Exception {
     public SigmaRuleParserException(String s) {
     }
 }
